@@ -1,6 +1,6 @@
 {
   "name": "@answerfield/expr",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "files": [
     "out",
@@ -19,7 +19,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@answerfield/bundle": "0.1.0"
+    "@answerfield/bundle": "0.2.0"
   },
   "devDependencies": {
     "vitest": "^5.0.5"

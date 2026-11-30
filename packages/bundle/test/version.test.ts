@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { BUNDLE_FORMAT, BUNDLE_VERSION, bundleProblem, supportsVersion } from '../src/index.js';
+import { BUNDLE_FORMAT, BUNDLE_VERSION, CODING_FORMAT, bundleProblem, codingFileProblem, supportsVersion } from '../src/index.js';
 
 const bundle = (version: string) => ({ format: BUNDLE_FORMAT, version, items: [], components: {}, codings: [] });
 
@@ -28,5 +28,15 @@ describe('Version eines Bundles', () => {
         expect(supportsVersion('1.3', '1')).toBe(false);
         expect(supportsVersion('1.3', '1.x')).toBe(false);
         expect(bundleProblem({ format: BUNDLE_FORMAT, items: [] })).toMatch(/^Bundle-Version undefined wird nicht unterstützt/);
+    });
+});
+
+describe('Version einer Kodierdatei', () => {
+    const coding = (version: string) => ({ format: CODING_FORMAT, version, items: [] });
+
+    test('wie beim Bundle: die eigene Version, vor 1.0 keine andere Nebenversion', () => {
+        expect(codingFileProblem(coding('0.1'))).toBeUndefined();
+        expect(codingFileProblem(coding('0.2'))).toBe('Version 0.2 der Kodierdatei wird nicht unterstützt (dieser Kodierer: 0.1).');
+        expect(codingFileProblem(bundle('0.1'))).toBe('Keine answerfield-Kodierdatei (format fehlt oder ist falsch).');
     });
 });

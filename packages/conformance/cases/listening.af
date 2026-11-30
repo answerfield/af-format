@@ -36,3 +36,57 @@ booklet zeitheft "Rechnen auf Zeit" {
     danach
   }
 }
+
+// Kopie aus der Bibliothek media: Die Fälle kommen ohne Bibliotheken aus, die Komponente heißt im Bundle gleich.
+
+/** Phase eines Hörtexts mit festem Ablauf (Zustand von Listen). */
+enum ListenPhase {
+  /** Datei wird geladen */
+  loading,
+  /** Lesezeit vor der ersten Wiedergabe */
+  reading,
+  /** Wiedergabe läuft */
+  playing,
+  /** Pause zwischen zwei Wiedergaben */
+  pausing,
+  /** Zeit zum Nachbearbeiten */
+  finishing,
+  /** abgeschlossen, Antworten gesperrt */
+  done
+}
+
+/**
+ * Hörtext (oder Video) mit festem Ablauf: Lesezeit (`prepare`) → `plays` Wiedergaben mit `pause` dazwischen →
+ * Nachbearbeitung (`finish`); danach sind die Antworten gesperrt, im Testheft geht es von selbst weiter. Solange er
+ * läuft, keine Navigation. `from`/`to`: Ausschnitt. Verlängerte Zeit wirkt auf Lesezeit, Pausen und Nachbearbeitung,
+ * nicht auf die Wiedergabe. Eine Aufgabe hat höchstens einen festen Ablauf.
+ *
+ * @param src Audio- oder Videodatei
+ * @param plays Anzahl der Wiedergaben
+ * @param prepare Lesezeit vor der ersten Wiedergabe
+ * @param pause Pause zwischen den Wiedergaben
+ * @param finish Zeit zum Nachbearbeiten nach der letzten Wiedergabe
+ * @param from Beginn des Ausschnitts
+ * @param to Ende des Ausschnitts
+ * @param label Beschriftung des Players
+ * @param captions Untertitel (WebVTT)
+ * @param phase aktuelle Phase des Ablaufs
+ * @param play laufende Wiedergabe (ab 1)
+ */
+component Listen(src: Text, plays: Int = 1, prepare: Duration = 0s, pause: Duration = 5s, finish: Duration = 0s,
+                 from: Duration? = none, to: Duration? = none, label: Content? = none, captions: Text? = none,
+                 state phase: ListenPhase = loading, state play: Int = 1)
+{
+  media(src: src, from: from, to: to, label: label, captions: captions, playing: phase == playing,
+        on ready: phase := if phase == loading then reading else phase,
+        on ended: phase := if play < plays then pausing else finishing)
+  show(when: phase == playing) {
+    p { if plays > 1 then "{play}. von {plays} Wiedergaben" else "Wiedergabe (nur einmal)" }
+  }
+  timer(duration: prepare, running: phase == reading, label: "Lesezeit", on elapsed: phase := playing)
+  timer(duration: pause, running: phase == pausing, label: "Pause",
+        on elapsed: phase := playing, on elapsed: play := play + 1)
+  timer(duration: finish, running: phase == finishing, label: "Zeit zum Vervollständigen", on elapsed: phase := done)
+  show(when: phase == done) { p "Der Hörtext ist beendet." }
+  flow(navigation: phase == done, locked: phase == done, advance: phase == done)
+}

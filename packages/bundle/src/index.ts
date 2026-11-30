@@ -35,8 +35,10 @@ export interface Bundle {
     booklets?: BookletDef[];
     /** Every component used, including those from libraries, keyed by name. */
     components: Record<string, ComponentDef>;
-    /** Codings, at most one per item. */
+    /** Codings, at most one per item; empty if the coding is in a separate {@link CodingFile}. */
     codings: CodingDef[];
+    /** `separate`: the coding is not in this bundle but in a {@link CodingFile} (see {@link separateCoding}). */
+    coding?: 'separate';
     /**
      * Practice feedback per item and coding rule. Kept separate from `codings` so the binding coding stays unchanged;
      * omitted when delivering a test.
@@ -99,6 +101,11 @@ export interface ItemDef {
     body: Node[];
     /** Response variables the item produces. */
     variables: VariableInfo[];
+    /**
+     * With a separate coding only: `sha256:<hex>` of this definition without `hash`. The coding file and the responses
+     * carry it too, so coding checks that both belong to the same item.
+     */
+    hash?: string;
     src?: Src;
     /** Dev bundle only: stable node ID in the main document (AST path) for the visual editor. */
     id?: string;
@@ -404,6 +411,8 @@ export interface ResponseSet {
     accommodations: string[];
     /** Parameters of the version (only for items with parameters); coding computes with them. */
     params?: Record<string, JsonValue>;
+    /** {@link ItemDef.hash} of the item, if it has one (separate coding). */
+    hash?: string;
 }
 
 /** Value and status of one response variable. */
@@ -479,10 +488,91 @@ export function supportsVersion(own: string, bundle: string): boolean {
 
 /** Why a runtime cannot run this bundle; undefined if it can. The version must pass {@link supportsVersion}. */
 export function bundleProblem(value: unknown): string | undefined {
-    if (!isBundle(value)) return 'Kein AF-Bundle (format fehlt oder ist falsch).';
+    if (!isBundle(value)) return 'Kein answerfield-Bundle (format fehlt oder ist falsch).';
     if (!supportsVersion(BUNDLE_VERSION, String(value.version ?? ''))) {
         return `Bundle-Version ${value.version} wird nicht unterstützt (diese Runtime: ${BUNDLE_VERSION}).`;
     }
     if (!Array.isArray(value.items)) return 'Bundle ohne Aufgaben (items fehlt).';
     return undefined;
+}
+
+/** Value of {@link CodingFile.format}; identifies a JSON document as an AF coding file. */
+export const CODING_FORMAT = 'af-coding';
+
+/**
+ * Coding kept apart from the bundle that is delivered (`af compile --coding separate`), e.g. so that a test does not
+ * ship its solutions. Rules and scores are those of {@link CodingDef}; each item adds what coding needs from the item
+ * definition. The version is the bundle format version: both share the expressions.
+ */
+export interface CodingFile {
+    format: typeof CODING_FORMAT;
+    version: string;
+    items: CodingItem[];
+    /** Items of each booklet (without instruction pages), so that items without responses are coded `not_reached`. */
+    booklets?: Array<{ name: string; items: string[] }>;
+}
+
+/** Coding of one item with its response schema and parameters. */
+export interface CodingItem {
+    name: string;
+    title?: string;
+    /** {@link ItemDef.hash} of the delivered item. */
+    hash: string;
+    params?: ItemParamDef[];
+    variables: VariableInfo[];
+    rules: CodingRuleDef[];
+    scores: CodingDef['scores'];
+}
+
+/** Checks only the format marker; use {@link codingFileProblem} for a full compatibility check. */
+export function isCodingFile(value: unknown): value is CodingFile {
+    return typeof value === 'object' && value !== null && (value as CodingFile).format === CODING_FORMAT;
+}
+
+/** Why a coder cannot use this coding file; undefined if it can. */
+export function codingFileProblem(value: unknown): string | undefined {
+    if (!isCodingFile(value)) return 'Keine answerfield-Kodierdatei (format fehlt oder ist falsch).';
+    if (!supportsVersion(BUNDLE_VERSION, String(value.version ?? ''))) {
+        return `Version ${value.version} der Kodierdatei wird nicht unterstützt (dieser Kodierer: ${BUNDLE_VERSION}).`;
+    }
+    if (!Array.isArray(value.items)) return 'Kodierdatei ohne Aufgaben (items fehlt).';
+    return undefined;
+}
+
+/**
+ * Splits a release bundle into the bundle to deliver (without coding and practice feedback) and its coding file.
+ * Every item gets a {@link ItemDef.hash}; `sha256` returns the hex digest of a text (the bundle package has no
+ * crypto of its own).
+ */
+export function separateCoding(bundle: Bundle, sha256: (text: string) => string): { bundle: Bundle; coding: CodingFile } {
+    if (bundle.dev) throw new Error('Ein Dev-Bundle lässt sich nicht von seiner Kodierung trennen.');
+    if (bundle.coding === 'separate') throw new Error('Die Kodierung ist schon getrennt.');
+    const items = bundle.items.map(item => {
+        const { hash: _hash, ...rest } = item;
+        return { ...rest, hash: `sha256:${sha256(JSON.stringify(rest))}` };
+    });
+    const { feedback: _feedback, codings, ...shared } = bundle;
+    const coding: CodingFile = {
+        format: CODING_FORMAT,
+        version: bundle.version,
+        items: items.filter(i => !i.instruction).map(item => {
+            const def = codings.find(c => c.item === item.name);
+            return {
+                name: item.name,
+                ...(item.title !== undefined ? { title: item.title } : {}),
+                hash: item.hash,
+                ...(item.params ? { params: item.params } : {}),
+                variables: item.variables,
+                rules: def?.rules ?? [],
+                scores: def?.scores ?? []
+            };
+        }),
+        ...(bundle.booklets ? {
+            booklets: bundle.booklets.map(b => ({
+                name: b.name,
+                items: b.parts.flatMap(p => p.entries).filter(e => !items.find(i => i.name === e)?.instruction)
+            }))
+        } : {})
+    };
+    return { bundle: { ...shared, items, codings: [], coding: 'separate' }, coding };
 }
